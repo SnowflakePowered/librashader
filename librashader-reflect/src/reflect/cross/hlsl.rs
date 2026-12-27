@@ -13,9 +13,10 @@ use rspirv::binary::Assemble;
 use rspirv::dr::Builder;
 use spirv::Decoration;
 
-use spirv_cross2::compile::hlsl::HlslShaderModel;
+use spirv_cross2::compile::hlsl::{BindTarget, HlslShaderModel, RegisterBinding, ResourceBinding};
 use spirv_cross2::compile::CompilableTarget;
 use spirv_cross2::reflect::{DecorationValue, ResourceType};
+use spirv_cross2::spirv::ExecutionModel;
 use spirv_cross2::{targets, SpirvCrossError};
 
 pub(crate) type HlslReflect = CrossReflect<targets::Hlsl>;
@@ -137,6 +138,46 @@ impl CompileShader<HLSL> for CrossReflect<targets::Hlsl> {
         let mut options = targets::Hlsl::options();
         options.shader_model = sm;
 
+        let ubo_target = BindTarget {
+            cbv: Some(RegisterBinding {
+                register: 0,
+                space: 0,
+            }),
+            uav: None,
+            srv: None,
+            sampler: None,
+        };
+        let push_target = BindTarget {
+            cbv: Some(RegisterBinding {
+                register: 1,
+                space: 0,
+            }),
+            uav: None,
+            srv: None,
+            sampler: None,
+        };
+
+        self.vertex.add_resource_binding(
+            ExecutionModel::Vertex,
+            ResourceBinding::Qualified { set: 0, binding: 0 },
+            &ubo_target,
+        )?;
+        self.vertex.add_resource_binding(
+            ExecutionModel::Vertex,
+            ResourceBinding::PushConstantBuffer,
+            &push_target,
+        )?;
+        self.fragment.add_resource_binding(
+            ExecutionModel::Fragment,
+            ResourceBinding::Qualified { set: 0, binding: 0 },
+            &ubo_target,
+        )?;
+        self.fragment.add_resource_binding(
+            ExecutionModel::Fragment,
+            ResourceBinding::PushConstantBuffer,
+            &push_target,
+        )?;
+
         let vertex_resources = self.vertex.shader_resources()?;
         let fragment_resources = self.fragment.shader_resources()?;
 
@@ -153,6 +194,8 @@ impl CompileShader<HLSL> for CrossReflect<targets::Hlsl> {
         }
 
         if let Some(buf) = vertex_ubo.next() {
+            self.vertex
+                .set_decoration(buf.id, Decoration::Binding, Some(0))?;
             vertex_buffer_assignment.ubo = Some(HlslBufferAssignment {
                 name: buf.name.to_string(),
                 id: buf.id.id(),
@@ -167,7 +210,10 @@ impl CompileShader<HLSL> for CrossReflect<targets::Hlsl> {
                 )),
             ));
         }
+        // HLSL maps push constants separately from qualified SPIR-V bindings.
         if let Some(buf) = vertex_pcb.next() {
+            self.vertex
+                .set_decoration(buf.id, Decoration::Binding, DecorationValue::unset())?;
             vertex_buffer_assignment.push = Some(HlslBufferAssignment {
                 name: buf.name.to_string(),
                 id: buf.id.id(),
@@ -185,6 +231,8 @@ impl CompileShader<HLSL> for CrossReflect<targets::Hlsl> {
         }
 
         if let Some(buf) = fragment_ubo.next() {
+            self.fragment
+                .set_decoration(buf.id, Decoration::Binding, Some(0))?;
             fragment_buffer_assignment.ubo = Some(HlslBufferAssignment {
                 name: buf.name.to_string(),
                 id: buf.id.id(),
@@ -201,6 +249,8 @@ impl CompileShader<HLSL> for CrossReflect<targets::Hlsl> {
         }
 
         if let Some(buf) = fragment_pcb.next() {
+            self.fragment
+                .set_decoration(buf.id, Decoration::Binding, DecorationValue::unset())?;
             fragment_buffer_assignment.push = Some(HlslBufferAssignment {
                 name: buf.name.to_string(),
                 id: buf.id.id(),
@@ -244,5 +294,60 @@ impl CompileShader<HLSL> for CrossReflect<targets::Hlsl> {
         options: Self::Options,
     ) -> Result<ShaderCompilerOutput<String, Self::Context>, ShaderCompileError> {
         <CrossReflect<targets::Hlsl> as CompileShader<HLSL>>::compile(*self, options)
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use crate::front::{Glslang, ShaderInputCompiler};
+    use librashader_preprocess::ShaderSource;
+    use librashader_presets::ShaderFeatures;
+
+    #[test]
+    fn hlsl_buffer_bindings_are_normalized_per_stage() {
+        for (fixture, fragment_ubo) in [
+            ("../test/hlsl_buffer_bindings.slang", false),
+            ("../test/hlsl_buffer_bindings_fragment_ubo.slang", true),
+        ] {
+            let source = ShaderSource::load(fixture, ShaderFeatures::empty()).unwrap();
+            let spirv = Glslang::compile(&source).unwrap();
+            let mut backend = HlslReflect::try_from(&spirv).unwrap();
+            let vertex_push = backend
+                .vertex
+                .shader_resources()
+                .unwrap()
+                .resources_for_type(ResourceType::PushConstant)
+                .unwrap()
+                .next()
+                .unwrap();
+            backend
+                .vertex
+                .set_decoration(vertex_push.id, Decoration::Binding, Some(1))
+                .unwrap();
+            let fragment_push = backend
+                .fragment
+                .shader_resources()
+                .unwrap()
+                .resources_for_type(ResourceType::PushConstant)
+                .unwrap()
+                .next()
+                .unwrap();
+            backend
+                .fragment
+                .set_decoration(fragment_push.id, Decoration::Binding, Some(1))
+                .unwrap();
+            let compiled = backend
+                .compile(Some(HlslShaderModel::ShaderModel5_0))
+                .unwrap();
+
+            assert!(compiled.vertex.contains("cbuffer UBO : register(b0)"));
+            assert!(compiled.vertex.contains("cbuffer Push : register(b1)"));
+            assert_eq!(
+                compiled.fragment.contains("cbuffer UBO : register(b0)"),
+                fragment_ubo
+            );
+            assert!(compiled.fragment.contains("cbuffer Push : register(b1)"));
+        }
     }
 }
