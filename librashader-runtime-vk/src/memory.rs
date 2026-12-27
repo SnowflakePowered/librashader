@@ -123,6 +123,56 @@ impl Drop for VulkanBuffer {
     }
 }
 
+pub struct VulkanUniformBuffer(Option<RawVulkanBuffer>);
+
+impl VulkanUniformBuffer {
+    pub fn new(
+        device: &Arc<ash::Device>,
+        allocator: &Arc<Mutex<Allocator>>,
+        size: Option<usize>,
+    ) -> error::Result<Self> {
+        let buffer = match size {
+            Some(0) => {
+                return Err(gpu_allocator::AllocationError::InvalidAllocationCreateDesc.into())
+            }
+            Some(size) => Some(RawVulkanBuffer::new(
+                device,
+                allocator,
+                vk::BufferUsageFlags::UNIFORM_BUFFER,
+                size,
+            )?),
+            None => None,
+        };
+        Ok(Self(buffer))
+    }
+
+    pub fn buffer(&self) -> error::Result<&RawVulkanBuffer> {
+        self.0
+            .as_ref()
+            .ok_or(FilterChainError::AllocationDoesNotExist)
+    }
+}
+
+impl Deref for VulkanUniformBuffer {
+    type Target = [u8];
+
+    fn deref(&self) -> &Self::Target {
+        match &self.0 {
+            Some(buffer) => buffer,
+            None => &[],
+        }
+    }
+}
+
+impl DerefMut for VulkanUniformBuffer {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        match &mut self.0 {
+            Some(buffer) => buffer,
+            None => &mut [],
+        }
+    }
+}
+
 /// SAFETY: Creating the pointer should be safe in multithreaded contexts.
 ///
 /// Mutation is guarded by DerefMut<Target=[u8]>, so exclusive access is guaranteed.

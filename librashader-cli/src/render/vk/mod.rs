@@ -61,10 +61,11 @@ impl RenderTest for Vulkan {
                 setter(filter_chain.parameters());
             }
 
+            let output_size = output_size.unwrap_or(self.image_bytes.size);
             let image_info = vk::ImageCreateInfo::default()
                 .image_type(vk::ImageType::TYPE_2D)
                 .format(vk::Format::B8G8R8A8_UNORM)
-                .extent(output_size.map_or(self.image_bytes.size.into(), |size| size.into()))
+                .extent(output_size.into())
                 .mip_levels(1)
                 .array_layers(1)
                 .samples(vk::SampleCountFlags::TYPE_1)
@@ -93,7 +94,7 @@ impl RenderTest for Vulkan {
                 &vk::ImageCreateInfo::default()
                     .image_type(vk::ImageType::TYPE_2D)
                     .format(vk::Format::R8G8B8A8_UNORM)
-                    .extent(self.image_bytes.size.into())
+                    .extent(output_size.into())
                     .mip_levels(1)
                     .array_layers(1)
                     .samples(vk::SampleCountFlags::TYPE_1)
@@ -132,7 +133,7 @@ impl RenderTest for Vulkan {
             let viewport = Viewport::new_render_target_sized_origin(
                 VulkanImage {
                     image: render_texture,
-                    size: self.image_bytes.size.into(),
+                    size: output_size,
                     format: vk::Format::B8G8R8A8_UNORM,
                 },
                 None,
@@ -202,8 +203,8 @@ impl RenderTest for Vulkan {
                 let offsets = [
                     vk::Offset3D { x: 0, y: 0, z: 0 },
                     vk::Offset3D {
-                        x: self.image_bytes.size.width as i32,
-                        y: self.image_bytes.size.height as i32,
+                        x: output_size.width as i32,
+                        y: output_size.height as i32,
                         z: 1,
                     },
                 ];
@@ -248,8 +249,8 @@ impl RenderTest for Vulkan {
 
             // The linear transfer image may have a row pitch larger than the
             // tightly-packed row size, so repack row-by-row to drop the padding.
-            let width = self.image_bytes.size.width as usize;
-            let height = self.image_bytes.size.height as usize;
+            let width = output_size.width as usize;
+            let height = output_size.height as usize;
             let row_bytes = width * 4;
             let row_pitch = layout.row_pitch as usize;
 
@@ -259,12 +260,8 @@ impl RenderTest for Vulkan {
                 pixels.extend_from_slice(&memory[start..start + row_bytes]);
             }
 
-            let image = RgbaImage::from_raw(
-                self.image_bytes.size.width,
-                self.image_bytes.size.height,
-                pixels,
-            )
-            .ok_or(anyhow!("failed to create image from slice"));
+            let image = RgbaImage::from_raw(output_size.width, output_size.height, pixels)
+                .ok_or(anyhow!("failed to create image from slice"));
 
             self.vk.device().destroy_image(transfer_texture, None);
             self.vk.device().destroy_image(render_texture, None);

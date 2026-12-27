@@ -118,6 +118,9 @@ Options:
 The `render` command can be used to apply a shader preset to an image. The available runtimes will depend on the platform
 that `librashader-cli` was built for. 
 
+`--dimensions` sets the output viewport and image dimensions independently of
+the input image. Without it, the output uses the input dimensions.
+
 For example, to apply `crt-royale.slangp` to `image.png` using the OpenGL 3.3 runtime
 
 ``` 

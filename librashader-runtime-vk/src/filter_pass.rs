@@ -1,7 +1,7 @@
 use crate::filter_chain::FilterCommon;
 use crate::framebuffer::OutputImage;
 use crate::graphics_pipeline::VulkanGraphicsPipeline;
-use crate::memory::RawVulkanBuffer;
+use crate::memory::VulkanUniformBuffer;
 use crate::options::FrameOptionsVulkan;
 use crate::samplers::SamplerSet;
 use crate::texture::InputImage;
@@ -26,8 +26,13 @@ use std::sync::Arc;
 
 pub struct FilterPass {
     pub reflection: ShaderReflection,
-    pub(crate) uniform_storage:
-        UniformStorage<NoUniformBinder, Option<()>, RawVulkanBuffer, Box<[u8]>, Arc<ash::Device>>,
+    pub(crate) uniform_storage: UniformStorage<
+        NoUniformBinder,
+        Option<()>,
+        VulkanUniformBuffer,
+        Box<[u8]>,
+        Arc<ash::Device>,
+    >,
     pub uniform_bindings: FastHashMap<UniformBinding, MemberOffset>,
     pub source: ShaderSource,
     pub meta: PassMeta,
@@ -41,7 +46,7 @@ impl TextureInput for InputImage {
     }
 }
 
-impl BindSemantics<NoUniformBinder, Option<()>, RawVulkanBuffer> for FilterPass {
+impl BindSemantics<NoUniformBinder, Option<()>, VulkanUniformBuffer> for FilterPass {
     type InputTexture = InputImage;
     type SamplerSet = SamplerSet;
     type DescriptorSet<'a> = vk::DescriptorSet;
@@ -133,11 +138,10 @@ impl FilterPass {
         };
 
         if let Some(ubo) = &self.reflection.ubo {
-            self.uniform_storage.inner_ubo().bind_to_descriptor_set(
-                descriptor,
-                ubo.binding,
-                &self.uniform_storage,
-            )?;
+            self.uniform_storage
+                .inner_ubo()
+                .buffer()?
+                .bind_to_descriptor_set(descriptor, ubo.binding, &self.uniform_storage)?;
         }
 
         output.output.begin_pass(&parent.device, cmd);
