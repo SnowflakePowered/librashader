@@ -4,7 +4,7 @@ use crate::filter_pass::FilterPass;
 use crate::framebuffer::OutputImage;
 use crate::graphics_pipeline::VulkanGraphicsPipeline;
 use crate::luts::LutTexture;
-use crate::memory::RawVulkanBuffer;
+use crate::memory::VulkanUniformBuffer;
 use crate::options::{FilterChainOptionsVulkan, FrameOptionsVulkan};
 use crate::queue_selection::get_graphics_queue;
 use crate::samplers::SamplerSet;
@@ -523,14 +523,9 @@ impl FilterChainVulkan {
                 let reflection = reflect.reflect(index, semantics)?;
                 let spirv_words = reflect.compile(None)?;
 
-                let ubo_size = reflection.ubo.as_ref().map_or(0, |ubo| ubo.size as usize);
+                let ubo_size = reflection.ubo.as_ref().map(|ubo| ubo.size as usize);
                 let uniform_storage = UniformStorage::new_with_ubo_storage(
-                    RawVulkanBuffer::new(
-                        &vulkan.device,
-                        &vulkan.alloc,
-                        vk::BufferUsageFlags::UNIFORM_BUFFER,
-                        ubo_size,
-                    )?,
+                    VulkanUniformBuffer::new(&vulkan.device, &vulkan.alloc, ubo_size)?,
                     reflection
                         .push_constant
                         .as_ref()
