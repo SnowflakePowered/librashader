@@ -1,7 +1,6 @@
 use crate::{PreprocessError, SourceOutput};
 use encoding_rs::{DecoderResult, WINDOWS_1252};
 use librashader_common::shader_features::ShaderFeatures;
-use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::str::Lines;
@@ -16,10 +15,40 @@ const DEFINE_HAS_FRAMETIME_UNIFORMS: &str = "#define _HAS_FRAMETIME_UNIFORMS";
 
 const DEFINE_HAS_SENSOR_UNIFORMS: &str = "#define _HAS_SENSOR_UNIFORMS";
 
+/// How many files deep `#include` may go. Far more than any shader pack needs; it keeps a long
+/// chain from running the loading thread out of stack.
+const MAX_INCLUDE_DEPTH: usize = 64;
+
+/// The largest source the includes may build. Stops a file that includes another many times over,
+/// at every level, from growing without end.
+const MAX_SOURCE_BYTES: usize = 64 * 1024 * 1024;
+
+/// The largest shader file read.
+const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Opens `path` only if it is an ordinary file of at most `limit` bytes. A device such as
+/// /dev/zero never ends and a named pipe blocks on open, so either would hang the load.
+fn open_regular(path: &std::path::Path, limit: u64) -> std::io::Result<std::io::Take<std::fs::File>> {
+    use std::io::{Error, ErrorKind, Read};
+    let check = |meta: std::fs::Metadata| {
+        if !meta.is_file() {
+            Err(Error::new(ErrorKind::InvalidInput, "not a regular file"))
+        } else if meta.len() > limit {
+            Err(Error::new(ErrorKind::InvalidData, "file is too large"))
+        } else {
+            Ok(())
+        }
+    };
+    check(std::fs::metadata(path)?)?;
+    let file = std::fs::File::open(path)?;
+    check(file.metadata()?)?;
+    Ok(file.take(limit))
+}
+
 fn read_file(path: impl AsRef<Path>) -> Result<String, PreprocessError> {
     let path = path.as_ref();
     let mut buf = Vec::new();
-    File::open(path)
+    open_regular(path, MAX_FILE_BYTES)
         .and_then(|mut f| {
             f.read_to_end(&mut buf)?;
             Ok(())
@@ -85,7 +114,9 @@ pub fn read_source(
     }
 
     output.mark_line(2, path.file_name().and_then(|f| f.to_str()).unwrap_or(""));
-    preprocess(lines, path, &mut output)?;
+    // The files being included, outermost first: a file that is already on it includes itself.
+    let mut chain = vec![path.canonicalize().unwrap_or_else(|_| path.to_path_buf())];
+    preprocess(lines, path, &mut output, &mut chain)?;
 
     Ok(output)
 }
@@ -94,6 +125,7 @@ fn preprocess(
     lines: Lines,
     file_name: impl AsRef<Path>,
     output: &mut String,
+    chain: &mut Vec<PathBuf>,
 ) -> Result<(), PreprocessError> {
     let file_name = file_name.as_ref();
     let include_path = file_name.parent().unwrap();
@@ -105,7 +137,17 @@ fn preprocess(
         include_path: PathBuf,
         file_name: &str,
         line_no: usize,
+        chain: &mut Vec<PathBuf>,
     ) -> Result<(), PreprocessError> {
+        if chain.len() >= MAX_INCLUDE_DEPTH {
+            return Err(PreprocessError::IncludeTooDeep(include_path));
+        }
+        let key = include_path
+            .canonicalize()
+            .unwrap_or_else(|_| include_path.clone());
+        if chain.contains(&key) {
+            return Err(PreprocessError::IncludeLoop(include_path));
+        }
         let source = source.trim();
         let lines = source.lines();
 
@@ -114,7 +156,12 @@ fn preprocess(
             .and_then(|f| f.to_str())
             .unwrap_or("");
         output.mark_line(1, include_file);
-        preprocess(lines, include_path, output)?;
+        chain.push(key);
+        preprocess(lines, &include_path, output, chain)?;
+        chain.pop();
+        if output.len() > MAX_SOURCE_BYTES {
+            return Err(PreprocessError::SourceTooLarge(include_path));
+        }
         output.mark_line(line_no + 1, file_name);
         Ok(())
     }
@@ -136,7 +183,7 @@ fn preprocess(
             include_path.push(include_file);
 
             let source = read_file(&include_path)?;
-            include_callback(output, source, include_path, file_name, line_no)?;
+            include_callback(output, source, include_path, file_name, line_no, chain)?;
 
             continue;
         }
@@ -152,7 +199,7 @@ fn preprocess(
             include_path.push(include_file);
 
             match read_file(&include_path) {
-                Ok(source) => include_callback(output, source, include_path, file_name, line_no)?,
+                Ok(source) => include_callback(output, source, include_path, file_name, line_no, chain)?,
                 // ioerror indicates that the file is not found.
                 Err(PreprocessError::IOError(..)) => {
                     output.push_line(&format!("// include_optional not found: {include_file}"));
