@@ -35,6 +35,15 @@ pub enum PreprocessError {
     /// The stage declared by the shader source was not `vertex` or `fragment`.
     #[error("stage must be either vertex or fragment")]
     InvalidStage,
+    /// A file includes itself, directly or through other files.
+    #[error("the file {0:?} includes itself")]
+    IncludeLoop(PathBuf),
+    /// Includes go deeper than the limit.
+    #[error("includes go too deep at {0:?}")]
+    IncludeTooDeep(PathBuf),
+    /// The included files add up to more source than the limit.
+    #[error("the included files are too large at {0:?}")]
+    SourceTooLarge(PathBuf),
 }
 
 impl From<Infallible> for PreprocessError {

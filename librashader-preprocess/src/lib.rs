@@ -110,6 +110,32 @@ mod test {
     use librashader_common::shader_features::ShaderFeatures;
 
     #[test]
+    pub fn include_loops_are_refused() {
+        for file in ["self.slang", "loop.slang"] {
+            let result = read_source(
+                format!("../test/include_limits/{file}"),
+                ShaderFeatures::NONE,
+            );
+            assert!(
+                matches!(result, Err(crate::PreprocessError::IncludeLoop(_))),
+                "{file}: {result:?}"
+            );
+        }
+    }
+
+    #[test]
+    pub fn a_device_is_not_read() {
+        let result = read_source("../test/include_limits/device.slang", ShaderFeatures::NONE);
+        assert!(matches!(result, Err(crate::PreprocessError::IOError(..))), "{result:?}");
+    }
+
+    #[test]
+    pub fn a_file_included_twice_is_not_a_loop() {
+        let result = read_source("../test/include_limits/twice.slang", ShaderFeatures::NONE).unwrap();
+        assert_eq!(result.matches("shared_value").count(), 2);
+    }
+
+    #[test]
     pub fn load_file() {
         let result = load_shader_source(
             "../test/shaders_slang/blurs/shaders/royale/blur3x3-last-pass.slang",

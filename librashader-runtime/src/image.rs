@@ -70,6 +70,14 @@ pub enum UVDirection {
 impl<P: PixelFormat> Image<P> {
     /// Load the image from the path as RGBA8.
     pub fn load(path: impl AsRef<Path>, direction: UVDirection) -> Result<Self, ImageError> {
+        // Only an ordinary file: image::open would read a device such as /dev/zero for ever.
+        let meta = std::fs::metadata(path.as_ref()).map_err(ImageError::IoError)?;
+        if !meta.is_file() || meta.len() > 512 * 1024 * 1024 {
+            return Err(ImageError::IoError(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "not a regular file, or too large",
+            )));
+        }
         let image = image::open(path.as_ref())?;
         Ok(Self::convert(image, direction))
     }

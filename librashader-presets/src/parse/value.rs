@@ -12,7 +12,6 @@ use num_traits::cast::ToPrimitive;
 use crate::parse::token::do_lex;
 use librashader_common::map::{FastHashMap, ShortString};
 use librashader_common::{FilterMode, WrapMode};
-use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
@@ -189,7 +188,7 @@ fn load_child_reference_strings(
                 .map_err(|e| ParsePresetError::IOError(path.clone(), e))?;
             // println!("Opening {:?}", path);
             let mut reference_contents = String::new();
-            File::open(&path)
+            open_regular(&path, MAX_PRESET_BYTES)
                 .map_err(|e| ParsePresetError::IOError(path.clone(), e))?
                 .read_to_string(&mut reference_contents)
                 .map_err(|e| ParsePresetError::IOError(path.clone(), e))?;
@@ -214,6 +213,28 @@ fn load_child_reference_strings(
     Ok(reference_strings.into())
 }
 
+/// The largest preset file read.
+const MAX_PRESET_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Opens `path` only if it is an ordinary file of at most `limit` bytes. A device such as
+/// /dev/zero never ends and a named pipe blocks on open, so either would hang the load.
+fn open_regular(path: &std::path::Path, limit: u64) -> std::io::Result<std::io::Take<std::fs::File>> {
+    use std::io::{Error, ErrorKind, Read};
+    let check = |meta: std::fs::Metadata| {
+        if !meta.is_file() {
+            Err(Error::new(ErrorKind::InvalidInput, "not a regular file"))
+        } else if meta.len() > limit {
+            Err(Error::new(ErrorKind::InvalidData, "file is too large"))
+        } else {
+            Ok(())
+        }
+    };
+    check(std::fs::metadata(path)?)?;
+    let file = std::fs::File::open(path)?;
+    check(file.metadata()?)?;
+    Ok(file.take(limit))
+}
+
 pub(crate) fn parse_preset(
     path: impl AsRef<Path>,
     context: WildcardContext,
@@ -229,7 +250,7 @@ pub(crate) fn parse_preset(
         .map_err(|e| ParsePresetError::IOError(path.to_path_buf(), e))?;
 
     let mut contents = String::new();
-    File::open(&path)
+    open_regular(&path, MAX_PRESET_BYTES)
         .and_then(|mut f| f.read_to_string(&mut contents))
         .map_err(|e| ParsePresetError::IOError(path.to_path_buf(), e))?;
 
